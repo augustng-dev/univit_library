@@ -156,7 +156,9 @@ class RadioAdapter(BaseUniViTWrapper):
 
             try:
                 ckpt = torch.load(
-                    weights_path, map_location="cpu", weights_only=False
+                    weights_path, 
+                    map_location="cpu", 
+                    weights_only=True
                 )
 
                 # Extract state_dict
