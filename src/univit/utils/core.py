@@ -213,9 +213,10 @@ def image_to_tensor(
     """
     # Load image
     if isinstance(image, str):
-        if not Path(image).exists():
-            raise FileNotFoundError(f"Image not found: {image}")
-        image = Image.open(image).convert("RGB")
+        safe_path = Path(image).resolve()
+        if not safe_path.exists():
+            raise FileNotFoundError(f"Image not found: {safe_path}")
+        image = Image.open(safe_path).convert("RGB")
     elif isinstance(image, np.ndarray):
         image = Image.fromarray(image.astype("uint8"))
 
