@@ -4,7 +4,7 @@ Utilities Package cho UniViT Library
 Chỉ chứa exports - implementation nằm trong utils_core.py
 """
 
-from .utils_core import (
+from .core import (
     setup_logger,
     cleanup_memory,
     download_weights,
