@@ -5,6 +5,7 @@ Core utilities implementation for UniViT Library
 import logging
 import gc
 import time
+import requests
 from pathlib import Path
 from typing import Optional, Union, List, Dict, Any
 from contextlib import contextmanager
@@ -13,8 +14,12 @@ import torch
 import torch.nn as nn
 import numpy as np
 from PIL import Image
-import requests
+from huggingface_hub import hf_hub_download
 from tqdm import tqdm
+
+
+MEAN_NORMALIZED_IMAGENET = (0.485, 0.456, 0.406)
+STD_NORMALIZED_IMAGENET = (0.229, 0.224, 0.225)
 
 
 def setup_logger(
@@ -71,57 +76,82 @@ def cleanup_memory():
 
 def download_weights(
     url: str,
-    output_path: str,
+    output_path: Union[str, Path],
     chunk_size: int = 8192,
     desc: Optional[str] = None,
 ) -> str:
     """
-    Download weights from URL
+    Download weights from URL or Hugging Face Hub to output_path.
 
     Args:
-        url: URL to download
-        output_path: Path to save file
+        url: URL or local path to weights
+        output_path: Destination path
         chunk_size: Download chunk size
-        desc: Description for progress bar
+        desc: Progress bar description
 
     Returns:
-        Path to downloaded file
+        Path to weights as string
     """
+    logger = logging.getLogger(__name__)
     output_path = Path(output_path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
 
+    # 1. Check if url is a local file
+    if Path(url).is_file():
+        return str(url)
+
+    # 2. Check if already cached at output_path
     if output_path.exists():
-        logger = logging.getLogger(__name__)
-        logger.info(f"Using cached weights: {output_path}")
         return str(output_path)
 
-    if desc is None:
-        desc = Path(url).name
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    logger = logging.getLogger(__name__)
-    logger.info(f"Downloading from {url}")
+    # 3. Handle Hugging Face Hub URLs (e.g., https://huggingface.co/USER/REPO/resolve/BRANCH/FILE)
+    if "huggingface.co" in url and "/resolve/" in url:
+        try:
+            parts = url.split("huggingface.co/")[-1].split("/resolve/")
+            repo_id = parts[0]
+            rev_parts = parts[1].split("/")
+            revision = rev_parts[0]
+            filename = "/".join(rev_parts[1:])
 
+            logger.info(f"Downloading from HF Hub: {repo_id}/{filename}")
+            cached_path = hf_hub_download(
+                repo_id=repo_id,
+                filename=filename,
+                revision=revision,
+            )
+            
+            import shutil
+            shutil.copy(cached_path, output_path)
+            return str(output_path)
+        except Exception as e:
+            logger.warning(f"HF Hub download failed: {e}. Falling back to direct download.")
+
+    # 4. Standard HTTP Download
+    logger.info(f"Downloading weights from {url}")
     try:
-        response = requests.get(url, stream=True)
-        response.raise_for_status()
-        total = int(response.headers.get("content-length", 0))
-
-        with open(output_path, "wb") as f, tqdm(
-            total=total,
-            unit="B",
-            unit_scale=True,
-            desc=desc,
-        ) as pbar:
-            for chunk in response.iter_content(chunk_size=chunk_size):
-                f.write(chunk)
-                pbar.update(len(chunk))
-
-        logger.info(f"✓ Downloaded: {output_path}")
+        with requests.get(url, stream=True, timeout=30) as r:
+            r.raise_for_status()
+            total_size = int(r.headers.get("content-length", 0))
+            
+            with open(output_path, "wb") as f, tqdm(
+                total=total_size,
+                unit="B",
+                unit_scale=True,
+                desc=desc or Path(url).name,
+            ) as pbar:
+                for chunk in r.iter_content(chunk_size=chunk_size):
+                    if chunk:
+                        f.write(chunk)
+                        pbar.update(len(chunk))
+        
+        logger.info(f"Successfully downloaded: {output_path}")
         return str(output_path)
 
     except Exception as e:
-        logger.error(f"Download failed: {e}")
-        raise
+        if output_path.exists():
+            output_path.unlink()
+        raise RuntimeError(f"Failed to download weights from {url}: {e}")
 
 
 def count_parameters(model: nn.Module, trainable_only: bool = False) -> int:
@@ -165,8 +195,8 @@ def image_to_tensor(
     image: Union[str, Image.Image, np.ndarray],
     size: Optional[tuple] = None,
     normalize: bool = True,
-    mean: tuple = (0.485, 0.456, 0.406),
-    std: tuple = (0.229, 0.224, 0.225),
+    mean: tuple = MEAN_NORMALIZED_IMAGENET,
+    std: tuple = STD_NORMALIZED_IMAGENET,
 ) -> torch.Tensor:
     """
     Convert image to tensor
@@ -208,8 +238,8 @@ def image_to_tensor(
 
 def tensor_to_image(
     tensor: torch.Tensor,
-    mean: tuple = (0.485, 0.456, 0.406),
-    std: tuple = (0.229, 0.224, 0.225),
+    mean: tuple = MEAN_NORMALIZED_IMAGENET,
+    std: tuple = STD_NORMALIZED_IMAGENET,
 ) -> Image.Image:
     """
     Convert tensor to image
